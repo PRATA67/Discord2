@@ -1,5 +1,6 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:livekit_client/livekit_client.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as webrtc;
 import 'package:flutter_background/flutter_background.dart';
@@ -77,6 +78,45 @@ class _EntradaState extends State<Entrada> {
           campo('nome', 'Seu nome'),
           campo('sala', 'Nome da sala'),
           FilledButton(onPressed: entrar, child: const Text('Entrar na sala')),
+        ]),
+      );
+}
+
+class TelaCheia extends StatefulWidget {
+  final VideoTrack track;
+  const TelaCheia({super.key, required this.track});
+  @override
+  State<TelaCheia> createState() => _TelaCheiaState();
+}
+
+class _TelaCheiaState extends State<TelaCheia> {
+  @override
+  void initState() {
+    super.initState();
+    SystemChrome.setPreferredOrientations(
+        [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  }
+
+  @override
+  void dispose() {
+    SystemChrome.setPreferredOrientations([]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(children: [
+          Positioned.fill(
+              child: VideoTrackRenderer(widget.track, fit: VideoViewFit.contain)),
+          Positioned(
+              top: 12,
+              left: 12,
+              child: IconButton.filled(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close))),
         ]),
       );
 }
@@ -176,6 +216,7 @@ class _SalaState extends State<Sala> {
   @override
   Widget build(BuildContext context) {
     final videos = <VideoTrack>[];
+    bool somTela = false;
     for (final p in room.remoteParticipants.values) {
       for (final pub in p.videoTrackPublications) {
         if (pub.source == TrackSource.screenShareVideo &&
@@ -184,10 +225,16 @@ class _SalaState extends State<Sala> {
           videos.add(pub.track as VideoTrack);
         }
       }
+      for (final pub in p.audioTrackPublications) {
+        if (pub.source == TrackSource.screenShareAudio && pub.subscribed) {
+          somTela = true;
+        }
+      }
     }
     final nomes = [
       if (room.localParticipant != null) '${widget.nome} (você)',
-      ...room.remoteParticipants.values.map((p) => p.name.isEmpty ? p.identity : p.name),
+      ...room.remoteParticipants.values
+          .map((p) => p.name.isEmpty ? p.identity : p.name),
     ];
     return Scaffold(
       appBar: AppBar(title: Text('Sala: ${widget.sala}')),
@@ -195,19 +242,38 @@ class _SalaState extends State<Sala> {
         if (erro != null)
           Padding(
               padding: const EdgeInsets.all(8),
-              child: Text(erro!, style: const TextStyle(color: Colors.redAccent))),
+              child: Text(erro!,
+                  style: const TextStyle(color: Colors.redAccent))),
         if (!conectado && erro == null)
           const Padding(
               padding: EdgeInsets.all(8), child: LinearProgressIndicator()),
         Expanded(
           child: videos.isEmpty
               ? const Center(child: Text('Ninguém está compartilhando a tela'))
-              : ListView(
-                  children: videos
-                      .map((v) => AspectRatio(
-                          aspectRatio: 16 / 9,
-                          child: VideoTrackRenderer(v, fit: VideoViewFit.contain)))
-                      .toList()),
+              : ListView(children: [
+                  ...videos.map((v) => GestureDetector(
+                        onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                                builder: (_) => TelaCheia(track: v))),
+                        child: AspectRatio(
+                            aspectRatio: 16 / 9,
+                            child: VideoTrackRenderer(v,
+                                fit: VideoViewFit.contain)),
+                      )),
+                  Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Text(
+                          somTela
+                              ? 'Som da tela: recebendo'
+                              : 'Som da tela: NÃO recebendo',
+                          textAlign: TextAlign.center)),
+                  const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: Text('Toque no vídeo para tela cheia',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.grey))),
+                ]),
         ),
         SizedBox(
           height: 70,
@@ -217,18 +283,22 @@ class _SalaState extends State<Sala> {
               children: nomes
                   .map((n) => Padding(
                       padding: const EdgeInsets.only(right: 8),
-                      child: Chip(avatar: const Icon(Icons.person, size: 18), label: Text(n))))
+                      child: Chip(
+                          avatar: const Icon(Icons.person, size: 18),
+                          label: Text(n))))
                   .toList()),
         ),
         Padding(
           padding: const EdgeInsets.only(bottom: 24),
-          child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+          child:
+              Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
             IconButton.filled(
                 onPressed: alternarMic,
                 icon: Icon(mic ? Icons.mic : Icons.mic_off)),
             IconButton.filled(
                 onPressed: alternarTela,
-                icon: Icon(tela ? Icons.stop_screen_share : Icons.screen_share)),
+                icon: Icon(
+                    tela ? Icons.stop_screen_share : Icons.screen_share)),
             IconButton.filled(
                 style: IconButton.styleFrom(backgroundColor: Colors.red),
                 onPressed: () => Navigator.pop(context),
