@@ -20,6 +20,7 @@ jobs:
       - name: Montar projeto
         run: |
           mkdir -p proj/app/src/main/java/com/discord2/app
+          mkdir -p proj/app/src/main/res/drawable
           cd proj
           cat > settings.gradle.kts <<'EOF'
           pluginManagement {
@@ -79,6 +80,17 @@ jobs:
               implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
           }
           EOF
+          cat > app/src/main/res/drawable/ic_notif.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FFFFFFFF"
+                  android:pathData="M4,4h16v12H4z M8,18h8v2H8z" />
+          </vector>
+          EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
@@ -94,6 +106,7 @@ jobs:
               <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
               <application
                   android:label="Discord2"
+                  android:icon="@drawable/ic_notif"
                   android:allowBackup="false"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
                   <activity
@@ -113,6 +126,7 @@ jobs:
           </manifest>
           EOF
           cp ../MainActivity.kt app/src/main/java/com/discord2/app/MainActivity.kt
+          sed -i 's#android.R.drawable.ic_btn_speak_now#R.drawable.ic_notif#' app/src/main/java/com/discord2/app/MainActivity.kt
       - name: Gerar APK
         working-directory: proj
         run: gradle assembleDebug --no-daemon
