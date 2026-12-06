@@ -9,12 +9,14 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ServiceInfo
+import android.graphics.Color
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.text.InputType
 import android.util.Base64
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -51,23 +53,29 @@ class CallService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
-            NotificationChannel("call", "Chamada", NotificationManager.IMPORTANCE_LOW)
-        )
-        val n = Notification.Builder(this, "call")
-            .setContentTitle("Compartilhando tela")
-            .setContentText("Sua tela está sendo transmitida")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .build()
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(
-                1, n,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(
+                NotificationChannel("call", "Chamada", NotificationManager.IMPORTANCE_LOW)
             )
-        } else {
-            startForeground(1, n)
+            val n = Notification.Builder(this, "call")
+                .setContentTitle("Compartilhando tela")
+                .setContentText("Sua tela está sendo transmitida")
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .build()
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(
+                    1, n,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(1, n)
+            }
+        } catch (e: Throwable) {
+            getSharedPreferences("cfg", MODE_PRIVATE).edit()
+                .putString("crash", "Servico: " + e.toString()).commit()
+            stopSelf()
         }
         return START_NOT_STICKY
     }
@@ -110,6 +118,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val old = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                val lines = Log.getStackTraceString(e).lines()
+                val keep = lines.filterIndexed { i, l -> i < 6 || l.startsWith("Caused by") }
+                getSharedPreferences("cfg", MODE_PRIVATE).edit()
+                    .putString("crash", keep.joinToString("\n").take(1800)).commit()
+            } catch (_: Throwable) {}
+            old?.uncaughtException(t, e)
+        }
         showSetup()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -125,6 +143,24 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(16), dp(40), dp(16), dp(16))
         }
         col.addView(TextView(this).apply { text = "Discord2"; textSize = 26f })
+
+        val crash = prefs.getString("crash", null)
+        if (crash != null) {
+            col.addView(TextView(this).apply {
+                text = "ERRO DA ULTIMA VEZ (mande um print disto):\n\n" + crash
+                setTextColor(Color.rgb(255, 120, 120))
+                textSize = 11f
+                setTextIsSelectable(true)
+            })
+            col.addView(Button(this).apply {
+                text = "Limpar erro"
+                setOnClickListener {
+                    prefs.edit().remove("crash").apply()
+                    showSetup()
+                }
+            })
+        }
+
         val fields = LinkedHashMap<String, EditText>()
         fun add(key: String, label: String, secret: Boolean, def: String) {
             val e = EditText(this).apply {
@@ -249,7 +285,7 @@ class MainActivity : ComponentActivity() {
                     refresh()
                     delay(700)
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (e is CancellationException) throw e
                 status.text = "Erro: " + e.message
             }
@@ -269,8 +305,8 @@ class MainActivity : ComponentActivity() {
         }
         names.text = "Na sala: " + list.joinToString(", ")
         if (track !== currentTrack) {
-            try { currentTrack?.removeRenderer(renderer) } catch (_: Exception) {}
-            try { track?.addRenderer(renderer) } catch (_: Exception) {}
+            try { currentTrack?.removeRenderer(renderer) } catch (_: Throwable) {}
+            try { track?.addRenderer(renderer) } catch (_: Throwable) {}
             currentTrack = track
             val has = track != null
             renderer.visibility = if (has) View.VISIBLE else View.GONE
@@ -308,7 +344,7 @@ class MainActivity : ComponentActivity() {
         micOn = !micOn
         btnMic.text = if (micOn) "Mic: ligado" else "Mic: desligado"
         lifecycleScope.launch {
-            try { r.localParticipant.setMicrophoneEnabled(micOn) } catch (_: Exception) {}
+            try { r.localParticipant.setMicrophoneEnabled(micOn) } catch (_: Throwable) {}
         }
     }
 
@@ -324,13 +360,17 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun startShare(data: Intent) {
         val r = room ?: return
+        var etapa = "iniciar servico"
         try {
             ContextCompat.startForegroundService(this, Intent(this, CallService::class.java))
-            delay(600)
+            delay(800)
+            etapa = "ligar microfone"
             r.localParticipant.setMicrophoneEnabled(true)
             micOn = true
             btnMic.text = "Mic: ligado"
+            etapa = "publicar tela"
             r.localParticipant.setScreenShareEnabled(true, data)
+            etapa = "capturar som da tela"
             val screenTrack =
                 r.localParticipant.getTrackPublication(Track.Source.SCREEN_SHARE)?.track as? LocalVideoTrack
             val micTrack =
@@ -344,9 +384,11 @@ class MainActivity : ComponentActivity() {
             }
             sharing = true
             btnShare.text = "Parar tela"
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             if (e is CancellationException) throw e
-            toast("Erro ao compartilhar: " + e.message)
+            status.text = "Falhou em: " + etapa + " -> " + e.toString()
+            getSharedPreferences("cfg", MODE_PRIVATE).edit()
+                .putString("crash", "Falhou em: " + etapa + "\n" + e.toString()).commit()
         }
     }
 
@@ -359,7 +401,7 @@ class MainActivity : ComponentActivity() {
                 r.localParticipant.setScreenShareEnabled(false)
                 capturer?.releaseAudioResources()
                 capturer = null
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 if (e is CancellationException) throw e
             }
             stopService(Intent(this@MainActivity, CallService::class.java))
@@ -370,10 +412,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        try { capturer?.releaseAudioResources() } catch (_: Exception) {}
-        try { currentTrack?.removeRenderer(renderer) } catch (_: Exception) {}
-        try { room?.disconnect() } catch (_: Exception) {}
-        try { room?.release() } catch (_: Exception) {}
+        try { capturer?.releaseAudioResources() } catch (_: Throwable) {}
+        try { currentTrack?.removeRenderer(renderer) } catch (_: Throwable) {}
+        try { room?.disconnect() } catch (_: Throwable) {}
+        try { room?.release() } catch (_: Throwable) {}
         stopService(Intent(this, CallService::class.java))
     }
 }
