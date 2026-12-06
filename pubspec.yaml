@@ -1,0 +1,16 @@
+name: discord2
+description: Call com tela e som
+publish_to: none
+version: 1.0.0+1
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  livekit_client: ^2.4.0
+  flutter_webrtc: any
+  flutter_background: ^1.3.0
+  dart_jsonwebtoken: ^2.14.0
+  shared_preferences: ^2.2.0
+flutter:
+  uses-material-design: true
