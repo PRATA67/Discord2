@@ -33,6 +33,7 @@ jobs:
               repositories {
                   google()
                   mavenCentral()
+                  maven { url = uri("https://jitpack.io") }
               }
           }
           rootProject.name = "discord2"
