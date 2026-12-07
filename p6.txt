@@ -1,0 +1,115 @@
+package com.discord2.app
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.SharedPreferences
+import android.graphics.Color
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import io.livekit.android.room.participant.RemoteParticipant
+import io.livekit.android.room.track.RemoteAudioTrack
+import io.livekit.android.room.track.Track
+
+fun volumeSalvo(prefs: SharedPreferences, nome: String): Int =
+    prefs.getInt("vol_" + nome, 100)
+
+fun aplicarVolume(prefs: SharedPreferences, p: RemoteParticipant, nome: String) {
+    try {
+        val pct = volumeSalvo(prefs, nome)
+        val a = p.getTrackPublication(Track.Source.MICROPHONE)?.track as? RemoteAudioTrack
+        a?.setVolume(pct / 100.0)
+    } catch (_: Throwable) {}
+}
+
+fun dialogVolume(act: Activity, prefs: SharedPreferences, nome: String) {
+    val d = act.resources.displayMetrics.density
+    val pad = (20 * d).toInt()
+    val box = LinearLayout(act)
+    box.orientation = LinearLayout.VERTICAL
+    box.setBackgroundColor(Color.parseColor("#2B2D31"))
+    box.setPadding(pad, pad, pad, pad)
+
+    val titulo = TextView(act)
+    titulo.text = nome
+    titulo.textSize = 20f
+    titulo.setTextColor(Color.WHITE)
+    box.addView(titulo)
+
+    val sub = TextView(act)
+    sub.text = "Volume desta pessoa (só para você). Inclui o som da tela, se ela estiver transmitindo."
+    sub.textSize = 12f
+    sub.setTextColor(Color.parseColor("#949BA4"))
+    box.addView(sub)
+
+    val valor = TextView(act)
+    valor.textSize = 26f
+    valor.setTextColor(Color.WHITE)
+    valor.setPadding(0, pad / 2, 0, 0)
+    box.addView(valor)
+
+    val bar = SeekBar(act)
+    bar.max = 300
+    bar.progress = volumeSalvo(prefs, nome)
+    valor.text = bar.progress.toString() + "%"
+    bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
+            valor.text = v.toString() + "%"
+            prefs.edit().putInt("vol_" + nome, v).apply()
+        }
+
+        override fun onStartTrackingTouch(s: SeekBar?) {}
+
+        override fun onStopTrackingTouch(s: SeekBar?) {}
+    })
+    box.addView(bar)
+
+    AlertDialog.Builder(act).setView(box).setPositiveButton("OK", null).show()
+}
+
+fun dialogGanhoTela(act: Activity, prefs: SharedPreferences, onGain: (Float) -> Unit) {
+    val d = act.resources.displayMetrics.density
+    val pad = (20 * d).toInt()
+    val box = LinearLayout(act)
+    box.orientation = LinearLayout.VERTICAL
+    box.setBackgroundColor(Color.parseColor("#2B2D31"))
+    box.setPadding(pad, pad, pad, pad)
+
+    val titulo = TextView(act)
+    titulo.text = "Volume da transmissão"
+    titulo.textSize = 20f
+    titulo.setTextColor(Color.WHITE)
+    box.addView(titulo)
+
+    val sub = TextView(act)
+    sub.text = "Volume do som da tela que você envia para todos. A sua voz não muda."
+    sub.textSize = 12f
+    sub.setTextColor(Color.parseColor("#949BA4"))
+    box.addView(sub)
+
+    val valor = TextView(act)
+    valor.textSize = 26f
+    valor.setTextColor(Color.WHITE)
+    valor.setPadding(0, pad / 2, 0, 0)
+    box.addView(valor)
+
+    val bar = SeekBar(act)
+    bar.max = 150
+    bar.progress = prefs.getInt("gain_tela", 40)
+    valor.text = bar.progress.toString() + "%"
+    bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
+            valor.text = v.toString() + "%"
+            prefs.edit().putInt("gain_tela", v).apply()
+            onGain(v / 100f)
+        }
+
+        override fun onStartTrackingTouch(s: SeekBar?) {}
+
+        override fun onStopTrackingTouch(s: SeekBar?) {}
+    })
+    box.addView(bar)
+
+    AlertDialog.Builder(act).setView(box).setPositiveButton("OK", null).show()
+}
+// FIM-P6
