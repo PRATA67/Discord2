@@ -1,0 +1,226 @@
+    // ---------- tela: conexao ----------
+
+    private fun showConfig() {
+        stopHome()
+        screen = "config"
+        val col = pagina()
+        col.addView(txt("Conexão", 24f, TXT, true))
+        col.addView(txt("Dados do seu projeto LiveKit", 13f, MUTED).apply { setPadding(0, 0, 0, dp(14)) })
+        val eUrl = campo(col, "URL (wss://...)", url, false)
+        val eKey = campo(col, "API Key", apiKey, false)
+        val eSec = campo(col, "API Secret", secret, true)
+        col.addView(btn("Salvar", BLURPLE) {
+            url = eUrl.text.toString().trim()
+            apiKey = eKey.text.toString().trim()
+            secret = eSec.text.toString().trim()
+            if (!cfgOk()) {
+                toast("Preencha a URL (wss://...), a API Key e o API Secret")
+                return@btn
+            }
+            prefs.edit().putString("url", url).putString("key", apiKey).putString("secret", secret).apply()
+            if (pNome.isEmpty()) showEdit() else showHome()
+        }, lp(-1, -2))
+        if (cfgOk()) {
+            col.addView(btn("Voltar", GRAY) { showHome() }, lp(-1, -2).apply { topMargin = dp(10) })
+        }
+    }
+
+    // ---------- tela: inicio ----------
+
+    private fun showHome() {
+        stopHome()
+        screen = "home"
+        canalSubs.clear()
+        val col = pagina(0)
+
+        val crash = prefs.getString("crash", null)
+        if (crash != null) {
+            col.addView(TextView(this).apply {
+                text = "ERRO DA ULTIMA VEZ (mande um print):\n\n" + crash
+                setTextColor(Color.rgb(255, 120, 120))
+                textSize = 11f
+                setPadding(dp(16), dp(30), dp(16), dp(8))
+                setTextIsSelectable(true)
+            })
+            col.addView(btn("Limpar erro", GRAY) {
+                prefs.edit().remove("crash").apply()
+                showHome()
+            }, lp(-1, -2).apply { leftMargin = dp(16); rightMargin = dp(16) })
+        }
+
+        val head = LinearLayout(this)
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.setBackgroundColor(DARK)
+        head.setPadding(dp(16), dp(34), dp(16), dp(16))
+        val av = AvatarView(this, 64)
+        av.set(meuAvatar, pNome.ifEmpty { "?" }, corDe(pNome))
+        head.addView(av, lp(dp(64), dp(64)))
+        val nm = LinearLayout(this)
+        nm.orientation = LinearLayout.VERTICAL
+        nm.setPadding(dp(12), 0, 0, 0)
+        nm.addView(txt(pNome.ifEmpty { "Sem nome" }, 20f, TXT, true))
+        nm.addView(txt("Toque para editar o perfil", 12f, MUTED))
+        head.addView(nm, lp(0, -2, 1f))
+        head.setOnClickListener { showEdit() }
+        col.addView(head, lp(-1, -2))
+
+        col.addView(txt("CALLS", 12f, MUTED, true).apply {
+            setPadding(dp(16), dp(18), dp(16), dp(8))
+        })
+
+        for (c in canais) {
+            val card = LinearLayout(this)
+            card.orientation = LinearLayout.VERTICAL
+            card.background = rr(SIDE, 10)
+            card.setPadding(dp(14), dp(12), dp(14), dp(12))
+            card.addView(txt("🔊  " + nomeCanal(c), 17f, TXT, true))
+            val sub = txt("ninguém na sala", 12f, MUTED)
+            card.addView(sub)
+            canalSubs[c] = sub
+            card.setOnClickListener { entrarCanal(c) }
+            card.setOnLongClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle("Apagar " + nomeCanal(c) + "?")
+                    .setPositiveButton("Apagar") { _, _ ->
+                        canais.remove(c)
+                        salvarCanais()
+                        showHome()
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+                true
+            }
+            col.addView(card, lp(-1, -2).apply {
+                leftMargin = dp(16)
+                rightMargin = dp(16)
+                bottomMargin = dp(8)
+            })
+        }
+
+        col.addView(btn("+ Nova call", GRAY) { novoCanal() }, lp(-1, -2).apply {
+            leftMargin = dp(16)
+            rightMargin = dp(16)
+            topMargin = dp(4)
+        })
+        col.addView(txt("Toque numa call para entrar. Segure para apagar. Calls criadas por você só aparecem para os amigos se eles criarem com o mesmo nome.", 11f, MUTED).apply {
+            setPadding(dp(16), dp(10), dp(16), 0)
+        })
+
+        col.addView(txt("ÁUDIO", 12f, MUTED, true).apply {
+            setPadding(dp(16), dp(20), dp(16), dp(8))
+        })
+        col.addView(btn(
+            if (hq) "Qualidade alta (mídia) - use fone" else "Modo chamada (evita eco)",
+            if (hq) GREEN else GRAY
+        ) {
+            hq = !hq
+            prefs.edit().putBoolean("hq", hq).apply()
+            showHome()
+        }, lp(-1, -2).apply { leftMargin = dp(16); rightMargin = dp(16) })
+        col.addView(btn("Conexão (URL e chaves)", GRAY) { showConfig() }, lp(-1, -2).apply {
+            leftMargin = dp(16)
+            rightMargin = dp(16)
+            topMargin = dp(8)
+        })
+
+        if (cfgOk()) {
+            homeJob = lifecycleScope.launch {
+                while (isActive) {
+                    for (c in canais.toList()) {
+                        val nomes = listar(c)
+                        canalSubs[c]?.text =
+                            if (nomes.isEmpty()) "ninguém na sala" else "● " + nomes.joinToString(", ")
+                    }
+                    delay(6000)
+                }
+            }
+        }
+    }
+
+    private fun salvarCanais() {
+        prefs.edit().putString("canais2", canais.joinToString(",")).apply()
+    }
+
+    private fun novoCanal() {
+        val et = EditText(this)
+        et.hint = "nome da call"
+        AlertDialog.Builder(this)
+            .setTitle("Nova call")
+            .setView(et)
+            .setPositiveButton("Criar") { _, _ ->
+                val n = et.text.toString().trim().lowercase()
+                    .replace(Regex("[^a-z0-9_-]+"), "-").trim('-')
+                if (n.isNotEmpty() && n !in canais) {
+                    canais.add(n)
+                    salvarCanais()
+                    showHome()
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    // ---------- tela: perfil (nome e foto) ----------
+
+    private fun showEdit() {
+        tmpAvatar = pAvatar
+        editNome = pNome
+        renderEdit()
+    }
+
+    private fun renderEdit() {
+        stopHome()
+        screen = "edit"
+        if (::etNome.isInitialized && screen == "edit") {
+            try { editNome = etNome.text.toString() } catch (_: Throwable) {}
+        }
+        val col = pagina()
+        col.addView(txt("Seu perfil", 22f, TXT, true).apply { setPadding(0, dp(10), 0, dp(16)) })
+
+        val av = AvatarView(this, 120)
+        av.set(decodeB64(tmpAvatar), editNome.ifEmpty { "?" }, corDe(editNome))
+        col.addView(av, lp(dp(120), dp(120)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(12)
+        })
+        col.addView(btn("Trocar foto", BLURPLE) {
+            if (::etNome.isInitialized) editNome = etNome.text.toString()
+            pickAvatar.launch("image/*")
+        }, lp(-1, -2).apply { bottomMargin = dp(14) })
+
+        etNome = campo(col, "Seu nome", editNome, false)
+
+        col.addView(btn("Salvar", GREEN) {
+            editNome = etNome.text.toString()
+            if (editNome.isBlank()) {
+                toast("Digite um nome")
+                return@btn
+            }
+            pNome = editNome.trim()
+            pAvatar = tmpAvatar
+            prefs.edit().putString("p_nome", pNome).putString("p_avatar", pAvatar).apply()
+            meuAvatar = decodeB64(pAvatar)
+            showHome()
+        }, lp(-1, -2))
+        if (pNome.isNotEmpty()) {
+            col.addView(btn("Cancelar", GRAY) { showHome() }, lp(-1, -2).apply { topMargin = dp(10) })
+        }
+    }
+
+    // ---------- entrar na chamada ----------
+
+    private fun entrarCanal(c: String) {
+        if (!cfgOk()) {
+            toast("Configure a conexão primeiro")
+            showConfig()
+            return
+        }
+        if (pNome.isEmpty()) {
+            toast("Defina seu nome no perfil")
+            showEdit()
+            return
+        }
+        canal = c
+        permLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS))
+    }
+    // FIM-P3
