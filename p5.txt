@@ -1,0 +1,236 @@
+    // ---------- tela: chamada ----------
+
+    private fun showCall() {
+        screen = "call"
+        tiles.clear()
+        perfis.clear()
+        fullscreen = false
+        currentTrack = null
+        sharing = false
+
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(BG)
+
+        val top = LinearLayout(this)
+        top.orientation = LinearLayout.VERTICAL
+        top.setBackgroundColor(DARK)
+        top.setPadding(dp(16), dp(10), dp(16), dp(10))
+        top.addView(txt("🔊  " + nomeCanal(canal), 17f, TXT, true))
+        tvSub = txt("Conectando...", 12f, MUTED)
+        top.addView(tvSub)
+        topBar = top
+        root.addView(top, lp(-1, -2))
+
+        videoBox = FrameLayout(this)
+        videoBox.setBackgroundColor(Color.BLACK)
+        videoBox.visibility = View.GONE
+        renderer = SurfaceViewRenderer(this)
+        renderer.setOnClickListener { toggleFullscreen() }
+        videoBox.addView(renderer, FrameLayout.LayoutParams(-1, -1))
+        root.addView(videoBox, lp(-1, dp(220)))
+
+        hint = txt("Toque no vídeo para tela cheia", 11f, MUTED)
+        hint.gravity = Gravity.CENTER
+        hint.visibility = View.GONE
+        root.addView(hint, lp(-1, -2))
+
+        val hs = HorizontalScrollView(this)
+        hs.setBackgroundColor(SIDE)
+        strip = LinearLayout(this)
+        strip.orientation = LinearLayout.HORIZONTAL
+        hs.addView(strip)
+        stripScroll = hs
+        root.addView(hs, lp(-1, -2))
+
+        chatBox = LinearLayout(this)
+        chatBox.orientation = LinearLayout.VERTICAL
+        chatBox.setPadding(dp(12), dp(8), dp(12), dp(8))
+        chatScroll = ScrollView(this)
+        chatScroll.addView(chatBox)
+        root.addView(chatScroll, lp(-1, 0, 1f))
+
+        val cr = LinearLayout(this)
+        cr.setBackgroundColor(SIDE)
+        cr.setPadding(dp(10), dp(8), dp(10), dp(8))
+        cr.gravity = Gravity.CENTER_VERTICAL
+        etChat = EditText(this)
+        etChat.hint = "Mensagem em " + nomeCanal(canal)
+        etChat.setTextColor(TXT)
+        etChat.setHintTextColor(MUTED)
+        etChat.background = rr(DARK, 10)
+        etChat.setPadding(dp(12), dp(10), dp(12), dp(10))
+        etChat.inputType = InputType.TYPE_CLASS_TEXT
+        etChat.maxLines = 3
+        cr.addView(etChat, lp(0, -2, 1f))
+        cr.addView(btn("Enviar", BLURPLE) { enviarChat() }, lp(-2, -2).apply { leftMargin = dp(8) })
+        chatRow = cr
+        root.addView(cr, lp(-1, -2))
+
+        val ctl = LinearLayout(this)
+        ctl.setBackgroundColor(DARK)
+        ctl.gravity = Gravity.CENTER
+        ctl.setPadding(dp(8), dp(10), dp(8), dp(12))
+        btnMic = circleBtn("🎤", GRAY) { toggleMic() }
+        btnShare = circleBtn("🖥", GRAY) { toggleShare() }
+        val btnLeave = circleBtn("📞", RED) { leaveCall() }
+        ctl.addView(btnMic, lp(dp(56), dp(56)).apply { leftMargin = dp(12); rightMargin = dp(12) })
+        ctl.addView(btnShare, lp(dp(56), dp(56)).apply { leftMargin = dp(12); rightMargin = dp(12) })
+        ctl.addView(btnLeave, lp(dp(56), dp(56)).apply { leftMargin = dp(12); rightMargin = dp(12) })
+        controls = ctl
+        root.addView(ctl, lp(-1, -2))
+
+        setContentView(root)
+        updateMicBtn()
+        updateShareBtn()
+    }
+
+    private fun updateMicBtn() {
+        if (!::btnMic.isInitialized) return
+        btnMic.text = if (micOn) "🎤" else "🔇"
+        val g = GradientDrawable()
+        g.shape = GradientDrawable.OVAL
+        g.setColor(if (micOn) GRAY else RED)
+        btnMic.background = g
+    }
+
+    private fun updateShareBtn() {
+        if (!::btnShare.isInitialized) return
+        val g = GradientDrawable()
+        g.shape = GradientDrawable.OVAL
+        g.setColor(if (sharing) GREEN else GRAY)
+        btnShare.background = g
+    }
+
+    private fun addMsg(nome: String, texto: String, mine: Boolean = false) {
+        if (!::chatBox.isInitialized || screen != "call") return
+        val n = nome.ifEmpty { "?" }
+        val sb = SpannableStringBuilder()
+        sb.append(n)
+        sb.setSpan(StyleSpan(Typeface.BOLD), 0, n.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        sb.setSpan(
+            ForegroundColorSpan(if (mine) Color.parseColor("#C9CDFB") else Color.WHITE),
+            0, n.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        sb.append("  ").append(texto)
+        val t = txt("", 14f, TXT)
+        t.text = sb
+        t.setPadding(dp(2), dp(4), dp(2), dp(4))
+        chatBox.addView(t)
+        chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun enviarChat() {
+        val t = etChat.text.toString().trim().take(500)
+        if (t.isEmpty()) return
+        addMsg(pNome, t, true)
+        etChat.setText("")
+        val local = room?.localParticipant ?: return
+        lifecycleScope.launch {
+            try {
+                local.publishData(
+                    JSONObject().put("nome", pNome).put("texto", t).toString().toByteArray(),
+                    topic = "chat"
+                )
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+            }
+        }
+    }
+
+    private fun criarTile(): Tile {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.gravity = Gravity.CENTER_HORIZONTAL
+        root.setPadding(dp(8), dp(8), dp(8), dp(4))
+        val av = AvatarView(this, 64)
+        root.addView(av, lp(dp(64), dp(64)))
+        val nome = txt("", 12f, TXT)
+        nome.maxLines = 1
+        nome.ellipsize = TextUtils.TruncateAt.END
+        nome.gravity = Gravity.CENTER
+        nome.maxWidth = dp(76)
+        root.addView(nome, lp(-2, -2).apply { topMargin = dp(4) })
+        val mic = txt("", 11f, RED)
+        root.addView(mic, lp(-2, -2))
+        strip.addView(root, lp(-2, -2))
+        return Tile(root, av, nome, mic)
+    }
+
+    private fun atualizarTile(t: Tile, nome: String, avatar: Bitmap?, falando: Boolean, mutado: Boolean) {
+        t.av.set(avatar, nome, corDe(nome))
+        t.av.ring(if (falando && !mutado) GREEN else Color.TRANSPARENT, 3)
+        t.nome.text = nome
+        t.mic.text = if (mutado) "🔇 mudo" else ""
+    }
+
+    private fun refresh() {
+        val r = room ?: return
+        if (screen != "call") return
+        val local = r.localParticipant
+        val ids = HashSet<String>()
+
+        val meuId = local.identity?.value ?: "eu"
+        ids.add(meuId)
+        val t0 = tiles.getOrPut(meuId) { criarTile() }
+        atualizarTile(t0, pNome, meuAvatar, local.isSpeaking, !micOn)
+
+        var track: VideoTrack? = null
+        for (p in r.remoteParticipants.values) {
+            val id = p.identity?.value ?: continue
+            ids.add(id)
+            val pf = perfis[id]
+            val nm = p.name
+            val nome = if (pf != null && pf.nome.isNotEmpty()) pf.nome
+            else if (!nm.isNullOrEmpty()) nm else id
+            val t = tiles.getOrPut(id) { criarTile() }
+            val pub = p.getTrackPublication(Track.Source.MICROPHONE)
+            val mutado = (pf?.mudo == true) || pub == null || pub.muted
+            atualizarTile(t, nome, pf?.avatar, p.isSpeaking, mutado)
+            if (track == null) {
+                track = p.getTrackPublication(Track.Source.SCREEN_SHARE)?.track as? VideoTrack
+            }
+        }
+
+        for (id in tiles.keys.toList()) {
+            if (id !in ids) {
+                tiles[id]?.let { strip.removeView(it.root) }
+                tiles.remove(id)
+            }
+        }
+        tvSub.text = tiles.size.toString() + (if (tiles.size == 1) " pessoa na sala" else " pessoas na sala")
+
+        if (track !== currentTrack) {
+            try { currentTrack?.removeRenderer(renderer) } catch (_: Throwable) {}
+            try { track?.addRenderer(renderer) } catch (_: Throwable) {}
+            currentTrack = track
+            val has = track != null
+            videoBox.visibility = if (has) View.VISIBLE else View.GONE
+            hint.visibility = if (has && !fullscreen) View.VISIBLE else View.GONE
+            if (!has && fullscreen) toggleFullscreen()
+        }
+    }
+
+    private fun toggleFullscreen() {
+        if (screen != "call") return
+        fullscreen = !fullscreen
+        val c = WindowCompat.getInsetsController(window, window.decorView)
+        val vis = if (fullscreen) View.GONE else View.VISIBLE
+        topBar.visibility = vis
+        stripScroll.visibility = vis
+        chatScroll.visibility = vis
+        chatRow.visibility = vis
+        controls.visibility = vis
+        hint.visibility = if (!fullscreen && currentTrack != null) View.VISIBLE else View.GONE
+        videoBox.layoutParams = if (fullscreen) lp(-1, 0, 1f) else lp(-1, dp(220))
+        if (fullscreen) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            c.hide(WindowInsetsCompat.Type.systemBars())
+            c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        } else {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            c.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+}
+// FIM-P5
