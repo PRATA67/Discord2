@@ -1,0 +1,237 @@
+package com.discord2.app
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.text.InputType
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.util.Base64
+import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.view.ViewOutlineProvider
+import android.view.WindowManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
+import io.livekit.android.AudioOptions
+import io.livekit.android.AudioType
+import io.livekit.android.LiveKit
+import io.livekit.android.LiveKitOverrides
+import io.livekit.android.RoomOptions
+import io.livekit.android.audio.AudioBufferCallback
+import io.livekit.android.audio.ScreenAudioCapturer
+import io.livekit.android.events.RoomEvent
+import io.livekit.android.renderer.SurfaceViewRenderer
+import io.livekit.android.room.Room
+import io.livekit.android.room.participant.AudioTrackPublishDefaults
+import io.livekit.android.room.track.LocalAudioTrack
+import io.livekit.android.room.track.LocalAudioTrackOptions
+import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoTrack
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.ByteBuffer
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
+
+const val ACTION_MUTE = "com.discord2.app.MUTE"
+const val ACTION_LEAVE = "com.discord2.app.LEAVE"
+
+private val BG = Color.parseColor("#313338")
+private val SIDE = Color.parseColor("#2B2D31")
+private val DARK = Color.parseColor("#1E1F22")
+private val BLURPLE = Color.parseColor("#5865F2")
+private val GREEN = Color.parseColor("#23A55A")
+private val RED = Color.parseColor("#F23F42")
+private val GRAY = Color.parseColor("#4E5058")
+private val TXT = Color.parseColor("#F2F3F5")
+private val MUTED = Color.parseColor("#949BA4")
+
+class Perfil {
+    var nome = ""
+    var avatar: Bitmap? = null
+    var mudo = false
+}
+
+class Tile(val root: LinearLayout, val av: AvatarView, val nome: TextView, val mic: TextView)
+
+// Silencia so a voz (microfone) e deixa o som da tela passar
+class MuteWrapper(private val inner: AudioBufferCallback) : AudioBufferCallback {
+    @Volatile
+    var mudo = false
+
+    override fun onBuffer(
+        buffer: ByteBuffer,
+        audioFormat: Int,
+        channelCount: Int,
+        sampleRate: Int,
+        bytesRead: Int,
+        captureTimeNs: Long
+    ) = run {
+        if (mudo) {
+            val n = minOf(bytesRead, buffer.capacity())
+            for (i in 0 until n) buffer.put(i, 0.toByte())
+        }
+        inner.onBuffer(buffer, audioFormat, channelCount, sampleRate, bytesRead, captureTimeNs)
+    }
+}
+
+class AvatarView(ctx: Context, sizeDp: Int) : FrameLayout(ctx) {
+    private val d = ctx.resources.displayMetrics.density
+    private val img = ImageView(ctx)
+    private val ini = TextView(ctx)
+    private val inner = FrameLayout(ctx)
+    private val ringBg = GradientDrawable()
+    private var lastBm: Bitmap? = null
+
+    init {
+        val pad = (3 * d).toInt()
+        ringBg.shape = GradientDrawable.OVAL
+        ringBg.setColor(Color.TRANSPARENT)
+        background = ringBg
+        setPadding(pad, pad, pad, pad)
+        inner.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, o: Outline) {
+                o.setOval(0, 0, v.width, v.height)
+            }
+        }
+        inner.clipToOutline = true
+        img.scaleType = ImageView.ScaleType.CENTER_CROP
+        inner.addView(img, LayoutParams(-1, -1))
+        ini.gravity = Gravity.CENTER
+        ini.setTextColor(Color.WHITE)
+        ini.typeface = Typeface.DEFAULT_BOLD
+        ini.textSize = sizeDp * 0.36f
+        inner.addView(ini, LayoutParams(-1, -1))
+        addView(inner, LayoutParams(-1, -1))
+    }
+
+    fun set(bm: Bitmap?, nome: String, cor: Int) {
+        if (bm != null) {
+            if (bm !== lastBm) {
+                img.setImageBitmap(bm)
+                lastBm = bm
+            }
+            img.visibility = View.VISIBLE
+            ini.visibility = View.GONE
+        } else {
+            lastBm = null
+            img.visibility = View.GONE
+            ini.visibility = View.VISIBLE
+            ini.text = nome.take(1).uppercase()
+            inner.setBackgroundColor(cor)
+        }
+    }
+
+    fun ring(color: Int, widthDp: Int) {
+        ringBg.setStroke((widthDp * d).toInt(), color)
+    }
+}
+
+class CallService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val canal = intent?.getStringExtra("canal") ?: ""
+        val muted = intent?.getBooleanExtra("muted", false) ?: false
+        val share = intent?.getBooleanExtra("share", false) ?: false
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(
+                NotificationChannel("call", "Chamada", NotificationManager.IMPORTANCE_LOW)
+            )
+            fun pi(a: String): PendingIntent = PendingIntent.getBroadcast(
+                this, a.hashCode(), Intent(a).setPackage(packageName),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val abrir = PendingIntent.getActivity(
+                this, 0,
+                Intent(this, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                ),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val ic = Icon.createWithResource(this, R.drawable.ic_notif)
+            val n = Notification.Builder(this, "call")
+                .setContentTitle("Discord2 - " + canal)
+                .setContentText(
+                    (if (share) "Transmitindo a tela - " else "") +
+                        (if (muted) "Microfone mutado" else "Microfone ligado")
+                )
+                .setSmallIcon(R.drawable.ic_notif)
+                .setContentIntent(abrir)
+                .setOngoing(true)
+                .addAction(
+                    Notification.Action.Builder(ic, if (muted) "Desmutar" else "Mutar", pi(ACTION_MUTE)).build()
+                )
+                .addAction(Notification.Action.Builder(ic, "Sair", pi(ACTION_LEAVE)).build())
+                .build()
+            if (Build.VERSION.SDK_INT >= 29) {
+                val tipo = if (share)
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                else ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                startForeground(1, n, tipo)
+            } else {
+                startForeground(1, n)
+            }
+        } catch (e: Throwable) {
+            getSharedPreferences("cfg", MODE_PRIVATE).edit()
+                .putString("crash", "Servico: " + e.toString()).commit()
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+}
+// FIM-P1
