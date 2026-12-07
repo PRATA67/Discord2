@@ -1,0 +1,279 @@
+    private fun svcIntent(share: Boolean): Intent =
+        Intent(this, CallService::class.java)
+            .putExtra("canal", nomeCanal(canal))
+            .putExtra("muted", !micOn)
+            .putExtra("share", share)
+
+    private fun makeToken(identity: String, name: String, roomName: String, admin: Boolean): String {
+        fun b64(b: ByteArray) =
+            Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val now = System.currentTimeMillis() / 1000
+        val video = JSONObject().put("room", roomName)
+        if (admin) {
+            video.put("roomAdmin", true)
+        } else {
+            video.put("roomJoin", true).put("canPublish", true)
+                .put("canSubscribe", true).put("canPublishData", true)
+        }
+        val payload = JSONObject()
+            .put("iss", apiKey).put("sub", identity).put("name", name)
+            .put("nbf", now).put("exp", now + 21600).put("video", video)
+        val header = """{"alg":"HS256","typ":"JWT"}"""
+        val data = b64(header.toByteArray()) + "." + b64(payload.toString().toByteArray())
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(secret.toByteArray(), "HmacSHA256"))
+        return data + "." + b64(mac.doFinal(data.toByteArray()))
+    }
+
+    private suspend fun listar(roomName: String): List<String> = withContext(Dispatchers.IO) {
+        try {
+            val host = url.replace("wss://", "https://").replace("ws://", "http://")
+            val tok = makeToken("admin", "admin", roomName, true)
+            val c = URL(host + "/twirp/livekit.RoomService/ListParticipants").openConnection() as HttpURLConnection
+            c.requestMethod = "POST"
+            c.setRequestProperty("Authorization", "Bearer " + tok)
+            c.setRequestProperty("Content-Type", "application/json")
+            c.doOutput = true
+            c.connectTimeout = 5000
+            c.readTimeout = 5000
+            c.outputStream.use { it.write(("{\"room\":\"" + roomName + "\"}").toByteArray()) }
+            if (c.responseCode != 200) {
+                emptyList<String>()
+            } else {
+                val body = c.inputStream.bufferedReader().readText()
+                val arr = JSONObject(body).optJSONArray("participants")
+                val out = mutableListOf<String>()
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val n = o.optString("name")
+                        out.add(if (n.isNotEmpty()) n else o.optString("identity"))
+                    }
+                }
+                out
+            }
+        } catch (e: Throwable) {
+            emptyList<String>()
+        }
+    }
+
+    private fun joinRoom() {
+        stopHome()
+        showCall()
+        callJob = lifecycleScope.launch {
+            try {
+                val options = RoomOptions(
+                    adaptiveStream = true,
+                    dynacast = true,
+                    audioTrackCaptureDefaults = LocalAudioTrackOptions(
+                        noiseSuppression = false,
+                        echoCancellation = true,
+                        autoGainControl = false,
+                        highPassFilter = true,
+                        typingNoiseDetection = false
+                    ),
+                    audioTrackPublishDefaults = AudioTrackPublishDefaults(
+                        audioBitrate = 96000,
+                        dtx = false
+                    )
+                )
+                val overrides = if (hq) LiveKitOverrides(
+                    audioOptions = AudioOptions(audioOutputType = AudioType.MediaAudioType())
+                ) else LiveKitOverrides()
+                val r = LiveKit.create(applicationContext, options, overrides)
+                room = r
+                r.initVideoRenderer(renderer)
+                val identity = pNome + "-" + (1000..9999).random()
+                r.connect(url, makeToken(identity, pNome, canal, false))
+                micOn = true
+                r.localParticipant.setMicrophoneEnabled(true)
+                ContextCompat.startForegroundService(this@MainActivity, svcIntent(false))
+                launch { r.events.collect { onEvent(it) } }
+                addMsg("Sistema", "Você entrou em " + nomeCanal(canal))
+                delay(1000)
+                sendProfile()
+                var tick = 0
+                while (isActive) {
+                    refresh()
+                    tick++
+                    if (tick % 40 == 0) {
+                        sendProfile()
+                        sendMic()
+                    }
+                    delay(500)
+                }
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                if (::tvSub.isInitialized) tvSub.text = "Erro: " + e.message
+            }
+        }
+    }
+
+    private fun onEvent(e: RoomEvent) {
+        when (e) {
+            is RoomEvent.ParticipantConnected -> {
+                lifecycleScope.launch {
+                    delay(2000)
+                    sendProfile()
+                    sendMic()
+                }
+            }
+            is RoomEvent.DataReceived -> {
+                val id = e.participant?.identity?.value ?: return
+                try {
+                    val j = JSONObject(String(e.data))
+                    when (e.topic) {
+                        "perfil" -> {
+                            val pf = perfis.getOrPut(id) { Perfil() }
+                            pf.nome = j.optString("nome")
+                            pf.avatar = decodeB64(j.optString("avatar"))
+                        }
+                        "mic" -> {
+                            perfis.getOrPut(id) { Perfil() }.mudo = j.optBoolean("m", false)
+                        }
+                        "chat" -> addMsg(j.optString("nome"), j.optString("texto"))
+                    }
+                } catch (_: Throwable) {}
+            }
+            else -> {}
+        }
+    }
+
+    private suspend fun sendProfile() {
+        val local = room?.localParticipant ?: return
+        try {
+            val j = JSONObject().put("nome", pNome).put("avatar", pAvatar)
+            local.publishData(j.toString().toByteArray(), topic = "perfil")
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+        }
+    }
+
+    private suspend fun sendMic() {
+        val local = room?.localParticipant ?: return
+        try {
+            val j = JSONObject().put("m", !micOn)
+            local.publishData(j.toString().toByteArray(), topic = "mic")
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+        }
+    }
+
+    // ---------- microfone e tela ----------
+
+    private fun toggleMic() {
+        val r = room ?: return
+        micOn = !micOn
+        updateMicBtn()
+        if (sharing) {
+            // durante a transmissao o microfone continua aberto (leva o som da tela),
+            // mas a sua voz e silenciada
+            wrapper?.mudo = !micOn
+        } else {
+            lifecycleScope.launch {
+                try { r.localParticipant.setMicrophoneEnabled(micOn) } catch (_: Throwable) {}
+            }
+        }
+        lifecycleScope.launch {
+            sendMic()
+            try {
+                ContextCompat.startForegroundService(this@MainActivity, svcIntent(sharing))
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun toggleShare() {
+        if (room == null) return
+        if (!sharing) {
+            val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            captureLauncher.launch(mpm.createScreenCaptureIntent())
+        } else {
+            stopShare()
+        }
+    }
+
+    private suspend fun startShare(data: Intent) {
+        val r = room ?: return
+        var etapa = "iniciar servico"
+        try {
+            ContextCompat.startForegroundService(this, svcIntent(true))
+            delay(800)
+            etapa = "ligar microfone"
+            r.localParticipant.setMicrophoneEnabled(true)
+            etapa = "publicar tela"
+            r.localParticipant.setScreenShareEnabled(true, data)
+            etapa = "capturar som da tela"
+            val screenTrack =
+                r.localParticipant.getTrackPublication(Track.Source.SCREEN_SHARE)?.track as? LocalVideoTrack
+            val micTrack =
+                r.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+            if (screenTrack == null || micTrack == null) {
+                toast("Tela iniciou, mas não foi possível ligar o som da tela")
+            } else {
+                val cap = ScreenAudioCapturer.createFromScreenShareTrack(screenTrack)
+                capturer = cap
+                val w = MuteWrapper(cap)
+                w.mudo = !micOn
+                wrapper = w
+                micTrack.setAudioBufferCallback(w)
+            }
+            sharing = true
+            updateShareBtn()
+            sendMic()
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            tvSub.text = "Falhou em: " + etapa + " -> " + e.toString()
+            getSharedPreferences("cfg", MODE_PRIVATE).edit()
+                .putString("crash", "Falhou em: " + etapa + "\n" + e.toString()).commit()
+        }
+    }
+
+    private fun stopShare() {
+        val r = room ?: return
+        lifecycleScope.launch {
+            try {
+                (r.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack)
+                    ?.setAudioBufferCallback(null)
+                r.localParticipant.setScreenShareEnabled(false)
+                capturer?.releaseAudioResources()
+                capturer = null
+                wrapper = null
+                r.localParticipant.setMicrophoneEnabled(micOn)
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+            }
+            sharing = false
+            updateShareBtn()
+            try {
+                ContextCompat.startForegroundService(this@MainActivity, svcIntent(false))
+            } catch (_: Throwable) {}
+        }
+    }
+
+    // ---------- sair ----------
+
+    private fun cleanupCall() {
+        callJob?.cancel()
+        callJob = null
+        try { capturer?.releaseAudioResources() } catch (_: Throwable) {}
+        capturer = null
+        wrapper = null
+        try {
+            if (::renderer.isInitialized) currentTrack?.removeRenderer(renderer)
+        } catch (_: Throwable) {}
+        currentTrack = null
+        try { room?.disconnect() } catch (_: Throwable) {}
+        try { room?.release() } catch (_: Throwable) {}
+        room = null
+        sharing = false
+        try { stopService(Intent(this, CallService::class.java)) } catch (_: Throwable) {}
+    }
+
+    private fun leaveCall() {
+        if (fullscreen) toggleFullscreen()
+        cleanupCall()
+        tiles.clear()
+        perfis.clear()
+        showHome()
+    }
+    // FIM-P4
