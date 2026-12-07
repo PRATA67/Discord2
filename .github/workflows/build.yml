@@ -23,12 +23,15 @@ jobs:
             if [ ! -s "p$N.txt" ]; then echo "FALTA o arquivo p$N.txt"; exit 1; fi
             if ! grep -q "FIM-P$N" "p$N.txt"; then echo "O arquivo p$N.txt esta CORTADO (nao termina em FIM-P$N)"; exit 1; fi
           done
+          F=proj/app/src/main/java/com/discord2/app/MainActivity.kt
           mkdir -p proj/app/src/main/java/com/discord2/app
           for N in 1 2 3 4 5; do
-            cat "p$N.txt" >> proj/app/src/main/java/com/discord2/app/MainActivity.kt
-            echo "" >> proj/app/src/main/java/com/discord2/app/MainActivity.kt
+            cat "p$N.txt" >> $F
+            echo "" >> $F
           done
-          wc -l proj/app/src/main/java/com/discord2/app/MainActivity.kt
+          sed -i 's#^import io.livekit.android.events.RoomEvent$#import io.livekit.android.events.RoomEvent\nimport io.livekit.android.events.collect#' $F
+          sed -i 's#createFromScreenShareTrack(screenTrack)$#createFromScreenShareTrack(screenTrack)!!#' $F
+          wc -l $F
       - name: Montar projeto
         run: |
           mkdir -p proj/app/src/main/res/drawable
