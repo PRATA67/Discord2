@@ -17,9 +17,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+      - name: Juntar pedacos do codigo
+        run: |
+          for N in 1 2 3 4 5; do
+            if [ ! -s "p$N.txt" ]; then echo "FALTA o arquivo p$N.txt"; exit 1; fi
+            if ! grep -q "FIM-P$N" "p$N.txt"; then echo "O arquivo p$N.txt esta CORTADO (nao termina em FIM-P$N)"; exit 1; fi
+          done
+          mkdir -p proj/app/src/main/java/com/discord2/app
+          for N in 1 2 3 4 5; do
+            cat "p$N.txt" >> proj/app/src/main/java/com/discord2/app/MainActivity.kt
+            echo "" >> proj/app/src/main/java/com/discord2/app/MainActivity.kt
+          done
+          wc -l proj/app/src/main/java/com/discord2/app/MainActivity.kt
       - name: Montar projeto
         run: |
-          mkdir -p proj/app/src/main/java/com/discord2/app
           mkdir -p proj/app/src/main/res/drawable
           cd proj
           cat > settings.gradle.kts <<'EOF'
@@ -125,8 +136,6 @@ jobs:
               </application>
           </manifest>
           EOF
-          cp ../MainActivity.kt app/src/main/java/com/discord2/app/MainActivity.kt
-          sed -i 's#android.R.drawable.ic_btn_speak_now#R.drawable.ic_notif#' app/src/main/java/com/discord2/app/MainActivity.kt
       - name: Gerar APK
         working-directory: proj
         run: gradle assembleDebug --no-daemon
