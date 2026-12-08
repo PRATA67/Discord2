@@ -1,0 +1,28 @@
+package com.discord2.app
+
+import io.livekit.android.room.Room
+import org.webrtc.RTCStatsCollectorCallback
+import org.webrtc.RTCStatsReport
+
+@Volatile
+var statsTxt: String = ""
+
+fun coletarStats(room: Room, onTexto: (String) -> Unit) {
+    try {
+        room.getPublisherRTCStats(RTCStatsCollectorCallback { report: RTCStatsReport ->
+            var txt = ""
+            for (s in report.statsMap.values) {
+                if (s.type == "outbound-rtp" && s.members["kind"] == "video") {
+                    val enc = s.members["encoderImplementation"]
+                    val fps = s.members["framesPerSecond"]
+                    val w = s.members["frameWidth"]
+                    val h = s.members["frameHeight"]
+                    val lim = s.members["qualityLimitationReason"]
+                    txt = "TX: " + enc + " " + w + "x" + h + " " + fps + "fps limite=" + lim
+                }
+            }
+            if (txt.isNotEmpty()) onTexto(txt)
+        })
+    } catch (_: Throwable) {}
+}
+// FIM-P7
