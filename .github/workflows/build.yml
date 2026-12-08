@@ -19,6 +19,8 @@ jobs:
           gradle-version: '8.10.2'
       - name: Montar codigo
         run: bash patch.sh
+      - name: Extras
+        run: bash extra.sh
       - name: Montar projeto
         run: bash projeto.sh
       - name: Gerar APK
