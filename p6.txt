@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.SharedPreferences
 import android.graphics.Color
+import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -11,15 +12,62 @@ import io.livekit.android.room.participant.RemoteParticipant
 import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.Track
 
+val ultimoVol = HashMap<String, String>()
+
 fun volumeSalvo(prefs: SharedPreferences, nome: String): Int =
     prefs.getInt("vol_" + nome, 100)
 
 fun aplicarVolume(prefs: SharedPreferences, p: RemoteParticipant, nome: String) {
     try {
-        val pct = volumeSalvo(prefs, nome)
-        val a = p.getTrackPublication(Track.Source.MICROPHONE)?.track as? RemoteAudioTrack
-        a?.setVolume(pct / 100.0)
+        val pessoa = volumeSalvo(prefs, nome)
+        val geral = prefs.getInt("vol_geral", 100)
+        val pct = pessoa * geral / 100
+        val pub = p.getTrackPublication(Track.Source.MICROPHONE)
+        val a = pub?.track as? RemoteAudioTrack
+        if (a == null) return
+        val chave = pct.toString() + ":" + System.identityHashCode(a)
+        if (ultimoVol[nome] == chave) return
+        a.setVolume(pct / 100.0)
+        ultimoVol[nome] = chave
     } catch (_: Throwable) {}
+}
+
+fun barraGeral(act: Activity, prefs: SharedPreferences): LinearLayout {
+    val d = act.resources.displayMetrics.density
+    val row = LinearLayout(act)
+    row.orientation = LinearLayout.HORIZONTAL
+    row.gravity = Gravity.CENTER_VERTICAL
+    row.setPadding(0, (6 * d).toInt(), 0, 0)
+
+    val label = TextView(act)
+    label.text = "Volume da call"
+    label.textSize = 12f
+    label.setTextColor(Color.parseColor("#949BA4"))
+    row.addView(label)
+
+    val bar = SeekBar(act)
+    bar.max = 200
+    bar.progress = prefs.getInt("vol_geral", 100)
+    row.addView(bar, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+    val valor = TextView(act)
+    valor.textSize = 12f
+    valor.setTextColor(Color.WHITE)
+    valor.minWidth = (40 * d).toInt()
+    valor.text = bar.progress.toString() + "%"
+    row.addView(valor)
+
+    bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
+            valor.text = v.toString() + "%"
+            prefs.edit().putInt("vol_geral", v).apply()
+        }
+
+        override fun onStartTrackingTouch(s: SeekBar?) {}
+
+        override fun onStopTrackingTouch(s: SeekBar?) {}
+    })
+    return row
 }
 
 fun dialogVolume(act: Activity, prefs: SharedPreferences, nome: String) {
