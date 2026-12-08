@@ -1,7 +1,5 @@
 set -e
 # ---- qualidade da transmissao (mexa aqui se travar) ----
-W=1280
-H=720
 FPS=30
 KBPS=2500000
 # ---------------------------------------------------------
@@ -20,7 +18,7 @@ done
 cp p6.txt $D/Volume.kt
 sed -i 's#^import io.livekit.android.events.RoomEvent$#import io.livekit.android.events.RoomEvent\nimport io.livekit.android.events.collect#' $F
 sed -i 's#^import io.livekit.android.RoomOptions$#&\nimport io.livekit.android.room.track.*\nimport io.livekit.android.room.participant.*#' $F
-sed -i "s#^\( *\)dynacast = true,\$#&\n\1screenShareTrackCaptureDefaults = LocalVideoTrackOptions(isScreencast = true, captureParams = VideoCaptureParameters($W, $H, $FPS)),\n\1screenShareTrackPublishDefaults = VideoTrackPublishDefaults(videoEncoding = VideoEncoding($KBPS, $FPS), simulcast = false),#" $F
+sed -i "s#^\( *\)dynacast = true,\$#&\n\1screenShareTrackCaptureDefaults = LocalVideoTrackOptions(isScreencast = true),\n\1screenShareTrackPublishDefaults = VideoTrackPublishDefaults(videoEncoding = VideoEncoding($KBPS, $FPS), simulcast = false),#" $F
 sed -i 's#createFromScreenShareTrack(screenTrack)$#createFromScreenShareTrack(screenTrack)!!#' $F
 sed -i 's#^\( *\)capturer = cap$#&\n\1cap.gain = prefs.getInt("gain_tela", 40) / 100f#' $F
 sed -i 's#^\( *\)btnShare = circleBtn(.*toggleShare() }$#&\n\1btnShare.setOnLongClickListener { dialogGanhoTela(this, prefs) { g -> capturer?.gain = g }; true }#' $F
