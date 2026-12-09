@@ -1,15 +1,13 @@
 package com.discord2.app
 
 import io.livekit.android.room.Room
-import org.webrtc.RTCStatsCollectorCallback
-import org.webrtc.RTCStatsReport
 
 @Volatile
 var statsTxt: String = ""
 
 fun coletarStats(room: Room, onTexto: (String) -> Unit) {
     try {
-        room.getPublisherRTCStats(RTCStatsCollectorCallback { report: RTCStatsReport ->
+        room.getPublisherRTCStats { report ->
             var txt = ""
             for (s in report.statsMap.values) {
                 if (s.type == "outbound-rtp" && s.members["kind"] == "video") {
@@ -22,7 +20,7 @@ fun coletarStats(room: Room, onTexto: (String) -> Unit) {
                 }
             }
             if (txt.isNotEmpty()) onTexto(txt)
-        })
+        }
     } catch (_: Throwable) {}
 }
 // FIM-P7
