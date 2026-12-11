@@ -1,0 +1,235 @@
+package com.discord2.app
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.SharedPreferences
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.SeekBar
+import android.widget.TextView
+import io.livekit.android.audio.AudioBufferCallback
+import io.livekit.android.room.Room
+import io.livekit.android.room.track.LocalAudioTrack
+import io.livekit.android.room.track.Track
+import java.nio.ByteBuffer
+
+@Volatile
+var limiarGate: Int = 0
+
+@Volatile
+var nivelMic: Int = 0
+
+class GateWrapper(private val inner: AudioBufferCallback?) : AudioBufferCallback {
+    @Volatile
+    var mudo = false
+    private var aberto = 1.0f
+    private var seguro = 0
+
+    override fun onBuffer(
+        buffer: ByteBuffer,
+        audioFormat: Int,
+        channelCount: Int,
+        sampleRate: Int,
+        bytesRead: Int,
+        captureTimeNs: Long
+    ) = run {
+        try {
+            processar(buffer, bytesRead)
+        } catch (_: Throwable) {}
+        inner?.onBuffer(buffer, audioFormat, channelCount, sampleRate, bytesRead, captureTimeNs)
+    }
+
+    private fun processar(buffer: ByteBuffer, bytesRead: Int) {
+        val n = minOf(bytesRead, buffer.capacity()) / 2
+        if (n <= 0) return
+        if (mudo) {
+            nivelMic = 0
+            for (i in 0 until n * 2) buffer.put(i, 0.toByte())
+            return
+        }
+        var soma = 0.0
+        for (k in 0 until n) {
+            val i = k * 2
+            val lo = buffer.get(i).toInt() and 0xFF
+            val hi = buffer.get(i + 1).toInt()
+            val s = (hi shl 8) or lo
+            soma += s.toDouble() * s.toDouble()
+        }
+        val rms = Math.sqrt(soma / n)
+        nivelMic = minOf(100, (rms / 30.0).toInt())
+        val lim = limiarGate
+        if (lim <= 0) return
+        if (rms >= lim) {
+            seguro = 25
+        } else if (seguro > 0) {
+            seguro--
+        }
+        val alvo = if (seguro > 0) 1.0f else 0.0f
+        aberto += (alvo - aberto) * 0.35f
+        if (aberto > 0.99f) return
+        for (k in 0 until n) {
+            val i = k * 2
+            val lo = buffer.get(i).toInt() and 0xFF
+            val hi = buffer.get(i + 1).toInt()
+            val s = (hi shl 8) or lo
+            val o = (s * aberto).toInt()
+            buffer.put(i, (o and 0xFF).toByte())
+            buffer.put(i + 1, ((o shr 8) and 0xFF).toByte())
+        }
+    }
+}
+
+val gateIdle = GateWrapper(null)
+
+fun installGate(r: Room, prefs: SharedPreferences) {
+    try {
+        limiarGate = prefs.getInt("gate", 10) * 30
+        val t = r.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
+        t?.setAudioBufferCallback(gateIdle)
+    } catch (_: Throwable) {}
+}
+
+fun barraMic(act: Activity, prefs: SharedPreferences): LinearLayout {
+    val d = act.resources.displayMetrics.density
+    limiarGate = prefs.getInt("gate", 10) * 30
+
+    val row = LinearLayout(act)
+    row.orientation = LinearLayout.HORIZONTAL
+    row.gravity = Gravity.CENTER_VERTICAL
+    row.setPadding(0, (4 * d).toInt(), 0, 0)
+
+    val label = TextView(act)
+    label.text = "Sensib. do mic"
+    label.textSize = 12f
+    label.setTextColor(Color.parseColor("#949BA4"))
+    row.addView(label)
+
+    val frame = FrameLayout(act)
+    val meter = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal)
+    meter.max = 100
+    meter.progressTintList = ColorStateList.valueOf(Color.parseColor("#4E5058"))
+    val bar = SeekBar(act)
+    bar.max = 100
+    bar.progress = prefs.getInt("gate", 10)
+    bar.progressDrawable = ColorDrawable(Color.TRANSPARENT)
+    meter.setPadding(bar.paddingLeft, 0, bar.paddingRight, 0)
+    frame.addView(
+        meter,
+        FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER_VERTICAL
+        )
+    )
+    frame.addView(
+        bar,
+        FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER_VERTICAL
+        )
+    )
+    row.addView(frame, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+    val valor = TextView(act)
+    valor.textSize = 12f
+    valor.setTextColor(Color.WHITE)
+    valor.minWidth = (40 * d).toInt()
+    valor.text = if (bar.progress == 0) "off" else bar.progress.toString()
+    row.addView(valor)
+
+    bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
+            valor.text = if (v == 0) "off" else v.toString()
+            prefs.edit().putInt("gate", v).apply()
+            limiarGate = v * 30
+        }
+
+        override fun onStartTrackingTouch(s: SeekBar?) {}
+
+        override fun onStopTrackingTouch(s: SeekBar?) {}
+    })
+
+    val h = Handler(Looper.getMainLooper())
+    var acima = false
+    val tick = object : Runnable {
+        override fun run() {
+            if (!row.isAttachedToWindow) return
+            val nv = nivelMic
+            meter.progress = nv
+            val novo = nv >= bar.progress && bar.progress > 0
+            if (novo != acima) {
+                acima = novo
+                meter.progressTintList = ColorStateList.valueOf(
+                    Color.parseColor(if (novo) "#23A55A" else "#4E5058")
+                )
+            }
+            h.postDelayed(this, 100)
+        }
+    }
+    row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {
+            h.post(tick)
+        }
+
+        override fun onViewDetachedFromWindow(v: View) {
+            h.removeCallbacks(tick)
+        }
+    })
+    return row
+}
+
+fun dialogMic(act: Activity, prefs: SharedPreferences) {
+    val d = act.resources.displayMetrics.density
+    val pad = (20 * d).toInt()
+    val box = LinearLayout(act)
+    box.orientation = LinearLayout.VERTICAL
+    box.setBackgroundColor(Color.parseColor("#2B2D31"))
+    box.setPadding(pad, pad, pad, pad)
+
+    val titulo = TextView(act)
+    titulo.text = "Porta de ruído do microfone"
+    titulo.textSize = 20f
+    titulo.setTextColor(Color.WHITE)
+    box.addView(titulo)
+
+    val sub = TextView(act)
+    sub.text = "Fecha o microfone quando você não está falando, para cortar o ventilador. Aumente até o barulho sumir nas pausas. Se cortar o começo das palavras, diminua. 0 = desligada. O som da tela não é afetado."
+    sub.textSize = 12f
+    sub.setTextColor(Color.parseColor("#949BA4"))
+    box.addView(sub)
+
+    val valor = TextView(act)
+    valor.textSize = 26f
+    valor.setTextColor(Color.WHITE)
+    valor.setPadding(0, pad / 2, 0, 0)
+    box.addView(valor)
+
+    val bar = SeekBar(act)
+    bar.max = 100
+    bar.progress = prefs.getInt("gate", 10)
+    valor.text = if (bar.progress == 0) "Desligada" else bar.progress.toString()
+    bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
+            valor.text = if (v == 0) "Desligada" else v.toString()
+            prefs.edit().putInt("gate", v).apply()
+            limiarGate = v * 30
+        }
+
+        override fun onStartTrackingTouch(s: SeekBar?) {}
+
+        override fun onStopTrackingTouch(s: SeekBar?) {}
+    })
+    box.addView(bar)
+
+    AlertDialog.Builder(act).setView(box).setPositiveButton("OK", null).show()
+}
+// FIM-P9
