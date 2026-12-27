@@ -17,18 +17,29 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
-      - name: Montar codigo
-        run: bash patch.sh
-      - name: Extras
-        run: bash extra.sh
-      - name: Montar projeto
-        run: bash projeto.sh
-      - name: Gerar APK
-        working-directory: proj
-        run: gradle assembleDebug --no-daemon
+      - name: App principal
+        run: |
+          bash patch.sh
+          bash extra.sh
+          bash projeto.sh
+          cd proj
+          gradle assembleDebug --no-daemon
+          cd ..
+          mkdir -p apk
+          cp proj/app/build/outputs/apk/debug/app-debug.apk apk/discord2.apk
+      - name: App P2P
+        continue-on-error: true
+        run: |
+          bash p2p.sh
+          cd proj2
+          gradle assembleDebug --no-daemon
+          cd ..
+          cp proj2/app/build/outputs/apk/debug/app-debug.apk apk/discord2-p2p.apk
       - name: Publicar
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
           name: App v${{ github.run_number }}
-          files: proj/app/build/outputs/apk/debug/app-debug.apk
+          files: |
+            apk/discord2.apk
+            apk/discord2-p2p.apk
