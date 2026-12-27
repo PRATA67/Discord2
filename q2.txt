@@ -1,0 +1,188 @@
+    private fun receber(m: JSONObject) {
+        val de = m.optString("de")
+        if (de.isEmpty() || de == meuId) return
+        val para = m.optString("para", "")
+        if (para.isNotEmpty() && para != meuId) return
+        when (m.optString("t")) {
+            "hello" -> {
+                val p = peers.getOrPut(de) { Peer(de) }
+                p.nome = m.optString("nome", de)
+                if (!m.optBoolean("resp", false)) {
+                    publicar(msg("hello", de).put("resp", true))
+                }
+                if (p.pc == null && meuId < de) criarOferta(p)
+                aoMudar()
+            }
+            "offer" -> responder(m)
+            "answer" -> {
+                val p = peers[de] ?: return
+                p.pc?.setRemoteDescription(
+                    SdpAdapter(),
+                    SessionDescription(SessionDescription.Type.ANSWER, m.optString("sdp"))
+                )
+            }
+            "bye" -> remover(de)
+        }
+    }
+
+    private fun novoPc(p: Peer): PeerConnection? {
+        val f = factory ?: return null
+        val servidores = listOf(
+            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer()
+        )
+        val cfg = PeerConnection.RTCConfiguration(servidores)
+        cfg.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+        val pc = f.createPeerConnection(cfg, obs(p)) ?: return null
+        val t = trilha
+        if (t != null) pc.addTrack(t, listOf("s0"))
+        p.pc = pc
+        return pc
+    }
+
+    private fun obs(p: Peer): PeerConnection.Observer {
+        return object : PeerConnection.Observer {
+            override fun onSignalingChange(s: PeerConnection.SignalingState?) {}
+
+            override fun onIceConnectionChange(s: PeerConnection.IceConnectionState?) {
+                main.post {
+                    when (s) {
+                        PeerConnection.IceConnectionState.CONNECTED,
+                        PeerConnection.IceConnectionState.COMPLETED -> {
+                            p.estado = "ok"
+                            aoMudar()
+                        }
+                        PeerConnection.IceConnectionState.DISCONNECTED -> {
+                            p.estado = "instavel"
+                            aoMudar()
+                        }
+                        PeerConnection.IceConnectionState.FAILED -> {
+                            remover(p.id)
+                            if (rodando && tentativas < 3) {
+                                tentativas++
+                                publicar(msg("hello", null))
+                            }
+                        }
+                        PeerConnection.IceConnectionState.CLOSED -> remover(p.id)
+                        else -> {}
+                    }
+                }
+            }
+
+            override fun onIceConnectionReceivingChange(b: Boolean) {}
+
+            override fun onIceGatheringChange(s: PeerConnection.IceGatheringState?) {
+                if (s == PeerConnection.IceGatheringState.COMPLETE) {
+                    main.post { enviarLocal(p) }
+                }
+            }
+
+            override fun onIceCandidate(c: IceCandidate?) {}
+
+            override fun onIceCandidatesRemoved(c: Array<out IceCandidate>?) {}
+
+            override fun onAddStream(s: MediaStream?) {}
+
+            override fun onRemoveStream(s: MediaStream?) {}
+
+            override fun onDataChannel(d: DataChannel?) {}
+
+            override fun onRenegotiationNeeded() {}
+
+            override fun onTrack(t: RtpTransceiver?) {
+                val a = t?.receiver?.track() as? AudioTrack
+                if (a != null) {
+                    p.audio = a
+                    main.post {
+                        aplicarVolume(p)
+                        aoMudar()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun ajustar(sdp: String): String {
+        if (sdp.contains("maxaveragebitrate")) return sdp
+        return sdp.replace("useinbandfec=1", "useinbandfec=1;maxaveragebitrate=64000")
+    }
+
+    private fun criarOferta(p: Peer) {
+        val pc = novoPc(p) ?: return
+        pc.createOffer(object : SdpAdapter() {
+            override fun onCreateSuccess(d: SessionDescription?) {
+                if (d == null) return
+                pc.setLocalDescription(SdpAdapter(), SessionDescription(d.type, ajustar(d.description)))
+                main.postDelayed({ enviarLocal(p) }, 4000)
+            }
+        }, MediaConstraints())
+        agendarTimeout(p)
+    }
+
+    private fun responder(m: JSONObject) {
+        val de = m.optString("de")
+        val p = peers.getOrPut(de) { Peer(de) }
+        p.nome = m.optString("nome", de)
+        if (p.pc != null) return
+        val pc = novoPc(p) ?: return
+        pc.setRemoteDescription(object : SdpAdapter() {
+            override fun onSetSuccess() {
+                pc.createAnswer(object : SdpAdapter() {
+                    override fun onCreateSuccess(d: SessionDescription?) {
+                        if (d == null) return
+                        pc.setLocalDescription(SdpAdapter(), SessionDescription(d.type, ajustar(d.description)))
+                        main.postDelayed({ enviarLocal(p) }, 4000)
+                    }
+                }, MediaConstraints())
+            }
+        }, SessionDescription(SessionDescription.Type.OFFER, m.optString("sdp")))
+        agendarTimeout(p)
+        aoMudar()
+    }
+
+    private fun enviarLocal(p: Peer) {
+        if (p.enviado) return
+        val d = p.pc?.localDescription ?: return
+        p.enviado = true
+        val tipo = if (d.type == SessionDescription.Type.OFFER) "offer" else "answer"
+        publicar(msg(tipo, p.id).put("sdp", d.description))
+    }
+
+    private fun agendarTimeout(p: Peer) {
+        main.postDelayed({
+            if (rodando && peers[p.id] === p && p.estado != "ok") {
+                remover(p.id)
+                if (tentativas < 3) {
+                    tentativas++
+                    publicar(msg("hello", null))
+                }
+            }
+        }, 30000)
+    }
+
+    fun remover(id: String) {
+        val p = peers.remove(id) ?: return
+        val pc = p.pc
+        p.pc = null
+        try { pc?.close() } catch (_: Throwable) {}
+        try { pc?.dispose() } catch (_: Throwable) {}
+        aoMudar()
+    }
+
+    fun parar() {
+        if (!rodando) return
+        publicar(msg("bye", null))
+        rodando = false
+        try { conn?.disconnect() } catch (_: Throwable) {}
+        for (p in peers.values.toList()) {
+            try { p.pc?.close() } catch (_: Throwable) {}
+            try { p.pc?.dispose() } catch (_: Throwable) {}
+        }
+        peers.clear()
+        try { trilha?.dispose() } catch (_: Throwable) {}
+        try { fonte?.dispose() } catch (_: Throwable) {}
+        try { factory?.dispose() } catch (_: Throwable) {}
+        try { adm?.release() } catch (_: Throwable) {}
+    }
+}
+// FIM-Q2
