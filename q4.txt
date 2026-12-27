@@ -1,0 +1,173 @@
+    private fun entrarCanal(c: String) {
+        canal = c
+        permLauncher.launch(
+            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+        )
+    }
+
+    private fun nomeCanal(c: String): String =
+        c.replace("-", " ").replaceFirstChar { it.uppercase() }
+
+    private fun svcIntent(): Intent =
+        Intent(this, CallService::class.java)
+            .putExtra("canal", nomeCanal(canal))
+            .putExtra("mudo", !micOn)
+
+    private fun entrarDeVez() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            toast("Sem permissão do microfone não dá para entrar na call")
+            return
+        }
+        micOn = true
+        showCall()
+        val nome = prefs.getString("nome", "") ?: ""
+        val codigo = prefs.getString("codigo", "") ?: ""
+        val topico = "d2p" + sha(codigo + ":" + canal)
+        val r = Rede(applicationContext, prefs, topico, meuId, nome) {
+            runOnUiThread { atualizarLista() }
+        }
+        rede = r
+        try {
+            ContextCompat.startForegroundService(this, svcIntent())
+        } catch (_: Throwable) {}
+        r.iniciar()
+        atualizarLista()
+    }
+
+    private fun showCall() {
+        screen = "call"
+        rows.clear()
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setBackgroundColor(BG)
+
+        val top = LinearLayout(this)
+        top.orientation = LinearLayout.VERTICAL
+        top.setBackgroundColor(DARK)
+        top.setPadding(dp(16), dp(34), dp(16), dp(10))
+        top.addView(txt("🔊  " + nomeCanal(canal), 18f, TXT, true))
+        tvSub = txt("Conectando...", 12f, MUTED)
+        top.addView(tvSub)
+
+        val geral = LinearLayout(this)
+        geral.gravity = Gravity.CENTER_VERTICAL
+        geral.addView(txt("Volume da call", 12f, MUTED))
+        val barG = SeekBar(this)
+        barG.max = 200
+        barG.progress = prefs.getInt("vol_geral", 100)
+        val valG = txt(barG.progress.toString() + "%", 12f, TXT)
+        barG.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
+                valG.text = v.toString() + "%"
+                prefs.edit().putInt("vol_geral", v).apply()
+                rede?.aplicarTodos()
+            }
+
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        geral.addView(barG, lp(0, -2, 1f))
+        geral.addView(valG)
+        top.addView(geral)
+        root.addView(top, lp(-1, -2))
+
+        val sv = ScrollView(this)
+        lista = LinearLayout(this)
+        lista.orientation = LinearLayout.VERTICAL
+        lista.setPadding(dp(12), dp(12), dp(12), dp(12))
+        sv.addView(lista)
+        root.addView(sv, lp(-1, 0, 1f))
+
+        val ctl = LinearLayout(this)
+        ctl.setBackgroundColor(DARK)
+        ctl.gravity = Gravity.CENTER
+        ctl.setPadding(dp(8), dp(10), dp(8), dp(14))
+        btnMic = circleBtn("🎤", GRAY) { toggleMic() }
+        val btnSair = circleBtn("📞", RED) { sair() }
+        ctl.addView(btnMic, lp(dp(56), dp(56)).apply { leftMargin = dp(16); rightMargin = dp(16) })
+        ctl.addView(btnSair, lp(dp(56), dp(56)).apply { leftMargin = dp(16); rightMargin = dp(16) })
+        root.addView(ctl, lp(-1, -2))
+        setContentView(root)
+        atualizarMic()
+    }
+
+    private fun atualizarMic() {
+        if (!::btnMic.isInitialized) return
+        btnMic.text = if (micOn) "🎤" else "🔇"
+        val g = GradientDrawable()
+        g.shape = GradientDrawable.OVAL
+        g.setColor(if (micOn) GRAY else RED)
+        btnMic.background = g
+    }
+
+    private fun novaLinha(p: Peer): Linha {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.background = rr(SIDE, 10)
+        root.setPadding(dp(14), dp(10), dp(14), dp(10))
+        val nome = txt(p.nome, 16f, TXT, true)
+        val estado = txt("conectando...", 12f, MUTED)
+        root.addView(nome)
+        root.addView(estado)
+        val bar = SeekBar(this)
+        bar.max = 300
+        bar.progress = prefs.getInt("vol_" + p.nome, 100)
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
+                prefs.edit().putInt("vol_" + p.nome, v).apply()
+                rede?.aplicarVolume(p)
+            }
+
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        root.addView(bar)
+        lista.addView(root, lp(-1, -2).apply { bottomMargin = dp(8) })
+        return Linha(root, nome, estado)
+    }
+
+    private fun atualizarLista() {
+        val r = rede ?: return
+        if (screen != "call") return
+        for (id in rows.keys.toList()) {
+            if (!r.peers.containsKey(id)) {
+                rows[id]?.let { lista.removeView(it.root) }
+                rows.remove(id)
+            }
+        }
+        for ((id, p) in r.peers.toList()) {
+            val row = rows.getOrPut(id) { novaLinha(p) }
+            row.nome.text = p.nome
+            row.estado.text = when (p.estado) {
+                "ok" -> "conectado"
+                "instavel" -> "conexão instável"
+                else -> "conectando..."
+            }
+        }
+        r.aplicarTodos()
+        val n = r.peers.size + 1
+        tvSub.text = n.toString() + (if (n == 1) " pessoa na sala" else " pessoas na sala")
+    }
+
+    private fun toggleMic() {
+        micOn = !micOn
+        rede?.setMic(micOn)
+        atualizarMic()
+        try {
+            ContextCompat.startForegroundService(this, svcIntent())
+        } catch (_: Throwable) {}
+    }
+
+    private fun sair() {
+        try { rede?.parar() } catch (_: Throwable) {}
+        rede = null
+        try { stopService(Intent(this, CallService::class.java)) } catch (_: Throwable) {}
+        rows.clear()
+        showHome()
+    }
+}
+// FIM-Q4
