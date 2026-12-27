@@ -1,0 +1,276 @@
+const val ACT_MUTE = "com.discord2.p2p.MUTE"
+const val ACT_LEAVE = "com.discord2.p2p.LEAVE"
+
+private val BG = Color.parseColor("#313338")
+private val SIDE = Color.parseColor("#2B2D31")
+private val DARK = Color.parseColor("#1E1F22")
+private val BLURPLE = Color.parseColor("#5865F2")
+private val GREEN = Color.parseColor("#23A55A")
+private val RED = Color.parseColor("#F23F42")
+private val GRAY = Color.parseColor("#4E5058")
+private val TXT = Color.parseColor("#F2F3F5")
+private val MUTED = Color.parseColor("#949BA4")
+
+class Linha(val root: LinearLayout, val nome: TextView, val estado: TextView)
+
+class CallService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val canal = intent?.getStringExtra("canal") ?: ""
+        val mudo = intent?.getBooleanExtra("mudo", false) ?: false
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(
+                NotificationChannel("call", "Chamada", NotificationManager.IMPORTANCE_LOW)
+            )
+            fun pi(a: String): PendingIntent = PendingIntent.getBroadcast(
+                this, a.hashCode(), Intent(a).setPackage(packageName),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val abrir = PendingIntent.getActivity(
+                this, 0,
+                Intent(this, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                ),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val ic = Icon.createWithResource(this, R.drawable.ic_notif)
+            val n = Notification.Builder(this, "call")
+                .setContentTitle("Discord2 P2P - " + canal)
+                .setContentText(if (mudo) "Microfone mutado" else "Microfone ligado")
+                .setSmallIcon(R.drawable.ic_notif)
+                .setContentIntent(abrir)
+                .setOngoing(true)
+                .addAction(
+                    Notification.Action.Builder(ic, if (mudo) "Desmutar" else "Mutar", pi(ACT_MUTE)).build()
+                )
+                .addAction(Notification.Action.Builder(ic, "Sair", pi(ACT_LEAVE)).build())
+                .build()
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(1, n)
+            }
+        } catch (e: Throwable) {
+            getSharedPreferences("cfg", MODE_PRIVATE).edit()
+                .putString("crash", "Servico: " + e.toString()).commit()
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+}
+
+class MainActivity : ComponentActivity() {
+    private val prefs by lazy { getSharedPreferences("cfg", MODE_PRIVATE) }
+    private var rede: Rede? = null
+    private var canal = ""
+    private var screen = "home"
+    private var micOn = true
+    private val meuId: String = UUID.randomUUID().toString().take(8)
+    private val rows = HashMap<String, Linha>()
+    private lateinit var lista: LinearLayout
+    private lateinit var tvSub: TextView
+    private lateinit var btnMic: TextView
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            if (screen != "call") return
+            when (i?.action) {
+                ACT_MUTE -> toggleMic()
+                ACT_LEAVE -> sair()
+            }
+        }
+    }
+
+    private val permLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            entrarDeVez()
+        }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
+
+    private fun lp(w: Int, h: Int, wt: Float = 0f) = LinearLayout.LayoutParams(w, h, wt)
+
+    private fun rr(color: Int, r: Int = 12): GradientDrawable {
+        val g = GradientDrawable()
+        g.setColor(color)
+        g.cornerRadius = dp(r).toFloat()
+        return g
+    }
+
+    private fun txt(s: String, size: Float = 15f, color: Int = TXT, bold: Boolean = false): TextView {
+        val t = TextView(this)
+        t.text = s
+        t.textSize = size
+        t.setTextColor(color)
+        if (bold) t.typeface = Typeface.DEFAULT_BOLD
+        return t
+    }
+
+    private fun btn(label: String, bg: Int, onClick: () -> Unit): TextView {
+        val t = txt(label, 15f, Color.WHITE, true)
+        t.gravity = Gravity.CENTER
+        t.setPadding(dp(16), dp(12), dp(16), dp(12))
+        t.background = rr(bg, 10)
+        t.setOnClickListener { onClick() }
+        return t
+    }
+
+    private fun circleBtn(label: String, color: Int, onClick: () -> Unit): TextView {
+        val t = txt(label, 22f, Color.WHITE)
+        t.gravity = Gravity.CENTER
+        val g = GradientDrawable()
+        g.shape = GradientDrawable.OVAL
+        g.setColor(color)
+        t.background = g
+        t.setOnClickListener { onClick() }
+        return t
+    }
+
+    private fun pagina(pad: Int = 16): LinearLayout {
+        val sv = ScrollView(this)
+        sv.setBackgroundColor(BG)
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(dp(pad), dp(if (pad == 0) 0 else 24), dp(pad), dp(24))
+        sv.addView(col)
+        setContentView(sv)
+        return col
+    }
+
+    private fun campo(col: LinearLayout, dica: String, valor: String): EditText {
+        val e = EditText(this)
+        e.hint = dica
+        e.setText(valor)
+        e.setTextColor(TXT)
+        e.setHintTextColor(MUTED)
+        e.background = rr(DARK, 10)
+        e.setPadding(dp(14), dp(12), dp(14), dp(12))
+        e.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        col.addView(e, lp(-1, -2).apply { bottomMargin = dp(10) })
+        return e
+    }
+
+    private fun sha(s: String): String {
+        val b = MessageDigest.getInstance("SHA-256").digest(s.toByteArray())
+        val sb = StringBuilder()
+        for (x in b) sb.append(String.format("%02x", x))
+        return sb.toString().take(24)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val old = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                val lines = android.util.Log.getStackTraceString(e).lines()
+                val keep = lines.filterIndexed { i, l -> i < 6 || l.startsWith("Caused by") }
+                getSharedPreferences("cfg", MODE_PRIVATE).edit()
+                    .putString("crash", keep.joinToString("\n").take(1800)).commit()
+            } catch (_: Throwable) {}
+            old?.uncaughtException(t, e)
+        }
+        window.statusBarColor = DARK
+        window.navigationBarColor = DARK
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        ContextCompat.registerReceiver(
+            this, receiver,
+            IntentFilter().apply {
+                addAction(ACT_MUTE)
+                addAction(ACT_LEAVE)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when (screen) {
+                    "call" -> moveTaskToBack(true)
+                    "home" -> finish()
+                    else -> showHome()
+                }
+            }
+        })
+        val nome = prefs.getString("nome", "") ?: ""
+        val codigo = prefs.getString("codigo", "") ?: ""
+        if (nome.isEmpty() || codigo.isEmpty()) showConfig() else showHome()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        try { unregisterReceiver(receiver) } catch (_: Throwable) {}
+        try { rede?.parar() } catch (_: Throwable) {}
+        try { stopService(Intent(this, CallService::class.java)) } catch (_: Throwable) {}
+    }
+
+    private fun showConfig() {
+        screen = "config"
+        val col = pagina()
+        col.addView(txt("Seu perfil e grupo", 24f, TXT, true))
+        col.addView(
+            txt("Todos os amigos precisam usar o MESMO código do grupo. Escolha um código longo e secreto.", 13f, MUTED)
+                .apply { setPadding(0, 0, 0, dp(14)) }
+        )
+        val eNome = campo(col, "Seu nome", prefs.getString("nome", "") ?: "")
+        val eCod = campo(col, "Código secreto do grupo", prefs.getString("codigo", "") ?: "")
+        col.addView(btn("Salvar", BLURPLE) {
+            val n = eNome.text.toString().trim()
+            val c = eCod.text.toString().trim()
+            if (n.isEmpty() || c.length < 4) {
+                toast("Digite o nome e um código com pelo menos 4 caracteres")
+                return@btn
+            }
+            prefs.edit().putString("nome", n).putString("codigo", c).apply()
+            showHome()
+        }, lp(-1, -2))
+    }
+
+    private fun showHome() {
+        screen = "home"
+        val col = pagina(0)
+        val crash = prefs.getString("crash", null)
+        if (crash != null) {
+            col.addView(TextView(this).apply {
+                text = "ERRO DA ULTIMA VEZ (mande um print):\n\n" + crash
+                setTextColor(Color.rgb(255, 120, 120))
+                textSize = 11f
+                setPadding(dp(16), dp(30), dp(16), dp(8))
+                setTextIsSelectable(true)
+            })
+            col.addView(btn("Limpar erro", GRAY) {
+                prefs.edit().remove("crash").apply()
+                showHome()
+            }, lp(-1, -2).apply { leftMargin = dp(16); rightMargin = dp(16) })
+        }
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.VERTICAL
+        head.setBackgroundColor(DARK)
+        head.setPadding(dp(16), dp(34), dp(16), dp(16))
+        head.addView(txt(prefs.getString("nome", "") ?: "", 22f, TXT, true))
+        head.addView(txt("Discord2 P2P - toque para editar nome e código", 12f, MUTED))
+        head.setOnClickListener { showConfig() }
+        col.addView(head, lp(-1, -2))
+        col.addView(txt("CALLS DE VOZ", 12f, MUTED, true).apply {
+            setPadding(dp(16), dp(18), dp(16), dp(8))
+        })
+        for (i in 1..6) {
+            val card = LinearLayout(this)
+            card.orientation = LinearLayout.VERTICAL
+            card.background = rr(SIDE, 10)
+            card.setPadding(dp(14), dp(14), dp(14), dp(14))
+            card.addView(txt("🔊  Call " + i, 17f, TXT, true))
+            card.setOnClickListener { entrarCanal("call-" + i) }
+            col.addView(card, lp(-1, -2).apply {
+                leftMargin = dp(16)
+                rightMargin = dp(16)
+                bottomMargin = dp(8)
+            })
+        }
+        col.addView(
+            txt("Sem servidor: os celulares se conectam direto. Sem limite de minutos. Todos no mesmo grupo precisam do mesmo código.", 11f, MUTED)
+                .apply { setPadding(dp(16), dp(10), dp(16), 0) }
+        )
+    }
+// FIM-Q3
