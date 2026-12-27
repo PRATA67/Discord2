@@ -1,0 +1,160 @@
+    fun parar() {
+        val estava = ativa
+        ativa = false
+        vozMudo = false
+        try { dl?.let { dispMgr?.unregisterDisplayListener(it) } } catch (_: Throwable) {}
+        dl = null
+        try { rec?.stop() } catch (_: Throwable) {}
+        try { rec?.release() } catch (_: Throwable) {}
+        rec = null
+        for (s in senders.values) {
+            try { s.setTrack(null, false) } catch (_: Throwable) {}
+        }
+        try { vd?.release() } catch (_: Throwable) {}
+        vd = null
+        try { helper?.stopListening() } catch (_: Throwable) {}
+        try { fonte?.capturerObserver?.onCapturerStopped() } catch (_: Throwable) {}
+        try { helper?.dispose() } catch (_: Throwable) {}
+        helper = null
+        try { local?.dispose() } catch (_: Throwable) {}
+        local = null
+        try { fonte?.dispose() } catch (_: Throwable) {}
+        fonte = null
+        try { proj?.stop() } catch (_: Throwable) {}
+        proj = null
+        try { rede?.trilha?.setEnabled(micDesejado) } catch (_: Throwable) {}
+        if (estava) avisar(false)
+        main.post { pintarBtn() }
+    }
+
+    fun pararTudo() {
+        parar()
+        senders.clear()
+        remotos.clear()
+        transmitindo.clear()
+        rede = null
+    }
+
+    fun pintarBtn() {
+        val b = btnRef ?: return
+        val g = GradientDrawable()
+        g.shape = GradientDrawable.OVAL
+        g.setColor(Color.parseColor(if (ativa) "#23A55A" else "#4E5058"))
+        b.background = g
+    }
+
+    fun videoBox(act: Activity, prefs: SharedPreferences): FrameLayout {
+        val d = act.resources.displayMetrics.density
+        val fl = FrameLayout(act)
+        fl.setBackgroundColor(Color.BLACK)
+        fl.visibility = View.GONE
+        val r = SurfaceViewRenderer(act)
+        r.init(egl.eglBaseContext, null)
+        r.setEnableHardwareScaler(true)
+        r.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+        fl.addView(r, FrameLayout.LayoutParams(-1, (220 * d).toInt()))
+        r.setOnClickListener { telaCheia(act) }
+        box = fl
+        renderer = r
+        atual = null
+        return fl
+    }
+
+    fun atualizarUI() {
+        val b = box ?: return
+        val r = renderer ?: return
+        var alvo: VideoTrack? = null
+        for (id in transmitindo) {
+            val v = remotos[id]
+            if (v != null) {
+                alvo = v
+                break
+            }
+        }
+        if (alvo !== atual) {
+            try { atual?.removeSink(r) } catch (_: Throwable) {}
+            try { alvo?.addSink(r) } catch (_: Throwable) {}
+            atual = alvo
+        }
+        b.visibility = if (alvo != null) View.VISIBLE else View.GONE
+        pintarBtn()
+    }
+
+    private fun telaCheia(act: Activity) {
+        val v = atual ?: return
+        val dlg = Dialog(act, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val r2 = SurfaceViewRenderer(act)
+        r2.init(egl.eglBaseContext, null)
+        r2.setEnableHardwareScaler(true)
+        r2.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+        r2.setOnClickListener { dlg.dismiss() }
+        dlg.setContentView(r2)
+        val antes = act.requestedOrientation
+        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        v.addSink(r2)
+        dlg.setOnDismissListener {
+            try { v.removeSink(r2) } catch (_: Throwable) {}
+            try { r2.release() } catch (_: Throwable) {}
+            act.requestedOrientation = antes
+        }
+        dlg.show()
+    }
+
+    fun limparUI() {
+        val r = renderer
+        try {
+            if (r != null) atual?.removeSink(r)
+        } catch (_: Throwable) {}
+        try { r?.release() } catch (_: Throwable) {}
+        box = null
+        renderer = null
+        atual = null
+        btnRef = null
+    }
+
+    fun dialogGanho(act: Activity, prefs: SharedPreferences) {
+        val d = act.resources.displayMetrics.density
+        val pad = (20 * d).toInt()
+        val box2 = LinearLayout(act)
+        box2.orientation = LinearLayout.VERTICAL
+        box2.setBackgroundColor(Color.parseColor("#2B2D31"))
+        box2.setPadding(pad, pad, pad, pad)
+
+        val titulo = TextView(act)
+        titulo.text = "Volume da transmissão"
+        titulo.textSize = 20f
+        titulo.setTextColor(Color.WHITE)
+        box2.addView(titulo)
+
+        val sub = TextView(act)
+        sub.text = "Volume do som da tela que você envia. A sua voz não muda."
+        sub.textSize = 12f
+        sub.setTextColor(Color.parseColor("#949BA4"))
+        box2.addView(sub)
+
+        val valor = TextView(act)
+        valor.textSize = 26f
+        valor.setTextColor(Color.WHITE)
+        valor.setPadding(0, pad / 2, 0, 0)
+        box2.addView(valor)
+
+        val bar = SeekBar(act)
+        bar.max = 150
+        bar.progress = prefs.getInt("gain_tela", 40)
+        valor.text = bar.progress.toString() + "%"
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, v: Int, fromUser: Boolean) {
+                valor.text = v.toString() + "%"
+                prefs.edit().putInt("gain_tela", v).apply()
+                ganho = v / 100f
+            }
+
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+        box2.addView(bar)
+        AlertDialog.Builder(act).setView(box2).setPositiveButton("OK", null).show()
+    }
+}
+// FIM-T2
