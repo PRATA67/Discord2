@@ -1,0 +1,35 @@
+    private val capLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+            val d = r.data
+            if (r.resultCode == android.app.Activity.RESULT_OK && d != null) {
+                comecarTela(r.resultCode, d)
+            }
+        }
+
+    private fun toggleTela() {
+        if (rede == null) return
+        if (Tela.ativa) {
+            Tela.parar()
+            try { ContextCompat.startForegroundService(this, svcIntent()) } catch (_: Throwable) {}
+        } else {
+            val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
+            capLauncher.launch(mpm.createScreenCaptureIntent())
+        }
+    }
+
+    private fun comecarTela(code: Int, d: Intent) {
+        Tela.preparando = true
+        try { ContextCompat.startForegroundService(this, svcIntent()) } catch (_: Throwable) {}
+        Handler(Looper.getMainLooper()).postDelayed({
+            val f = rede?.factory
+            var ok = false
+            if (f != null) {
+                ok = Tela.iniciar(applicationContext, code, d, f, micOn, prefs.getInt("gain_tela", 40) / 100f)
+            }
+            Tela.preparando = false
+            if (!ok) toast("Não foi possível iniciar a tela")
+            Tela.pintarBtn()
+            try { ContextCompat.startForegroundService(this, svcIntent()) } catch (_: Throwable) {}
+        }, 700)
+    }
+    // FIM-M
