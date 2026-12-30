@@ -22,7 +22,7 @@ sed -i 's#private var factory: PeerConnectionFactory? = null#var factory: PeerCo
 sed -i 's#private var trilha: AudioTrack? = null#var trilha: AudioTrack? = null#' $F
 sed -i 's#private fun publicar(j: JSONObject) {#fun publicar(j: JSONObject) {#' $F
 sed -i 's#private fun msg(t: String, para: String?): JSONObject {#fun msg(t: String, para: String?): JSONObject {#' $F
-sed -i 's#^\( *\)\.setUseHardwareNoiseSuppressor(true)$#&\n\1.setAudioRecordDataCallback(JavaAudioDeviceModule.AudioRecordDataCallback { _, ch, _, buf -> Tela.mixar(buf, ch) })#' $F
+sed -i 's#^\( *\)\.setUseHardwareNoiseSuppressor(true)$#&\n\1.setAudioRecordDataCallback(org.webrtc.audio.AudioRecordDataCallback { _, ch, _, buf -> Tela.mixar(buf, ch) })#' $F
 sed -i 's#^\( *\)\.setAudioDeviceModule(m)$#&\n\1.setVideoEncoderFactory(org.webrtc.DefaultVideoEncoderFactory(Tela.egl.eglBaseContext, true, true))\n\1.setVideoDecoderFactory(org.webrtc.DefaultVideoDecoderFactory(Tela.egl.eglBaseContext))#' $F
 sed -i 's#^\( *\)trilha?.setEnabled(on)$#\1Tela.setMicRede(trilha, on)#' $F
 sed -i 's#^\( *\)"bye" -> remover(de)$#&\n\1"tela" -> Tela.aviso(de, m.optBoolean("on", false))#' $F
@@ -40,11 +40,7 @@ sed -i 's#^\( *\)val btnSair = circleBtn(.*sair() }$#&\n\1val btnTela = circleBt
 sed -i 's#^\( *\)ctl.addView(btnMic, .*$#&\n\1ctl.addView(btnTela, lp(dp(56), dp(56)).apply { leftMargin = dp(16); rightMargin = dp(16) })#' $F
 sed -i 's#^\( *\)tvSub.text = n.toString() + .*$#&\n\1Tela.atualizarUI()#' $F
 sed -i 's#^    private fun sair() {$#&\n        Tela.limparUI()#' $F
-for T in "org.webrtc.audio.JavaAudioDeviceModule" "Tela.mixar" "setVideoEncoderFactory" "Tela.setMicRede" "\"tela\" -> Tela.aviso" "Tela.preparar(p.id, pc, f)" "Tela.aoReceberTrack" "Tela.reenviar()" "Tela.limpar(id)" "Tela.pararTudo()" "FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION" "private val capLauncher" "Tela.tela" ; do
-  if [ "$T" = "Tela.tela" ]; then continue; fi
-  grep -qF "$T" $F || { echo "AJUSTE NAO APLICADO: $T"; exit 1; }
-done
-for T in "Tela.videoBox" "btnTela" "Tela.atualizarUI()" "Tela.limparUI()" "Tela.rede = r" "Tela.ativa || Tela.preparando" "fun publicar(j: JSONObject)"; do
+for T in "org.webrtc.audio.JavaAudioDeviceModule" "org.webrtc.audio.AudioRecordDataCallback" "Tela.mixar" "setVideoEncoderFactory" "Tela.setMicRede" "\"tela\" -> Tela.aviso" "Tela.preparar(p.id, pc, f)" "Tela.aoReceberTrack" "Tela.reenviar()" "Tela.limpar(id)" "Tela.pararTudo()" "FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION" "private val capLauncher" "Tela.videoBox" "btnTela" "Tela.atualizarUI()" "Tela.limparUI()" "Tela.rede = r" "Tela.ativa || Tela.preparando" "fun publicar(j: JSONObject)"; do
   grep -qF "$T" $F || { echo "AJUSTE NAO APLICADO: $T"; exit 1; }
 done
 cd proj2
